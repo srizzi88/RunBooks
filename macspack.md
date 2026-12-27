@@ -1,6 +1,6 @@
 # Low-Footprint GNU & CLI Developer Toolchain on macOS via Spack
 
-This guide shows how to add a set of modern command-line tools to a Mac, without touching the tools Apple provides, using the Spack package manager. The result is a single self-contained directory you can inspect, update, or delete.
+This guide shows how to add a set of modern command-line tools to a Mac, without touching the tools Apple provides, using the Spack package manager. The install tree and named environment live under the Spack checkout. The environment’s view links to installed packages; it is not a standalone copy.
 
 ## 1. Introduction & Motivation
 
@@ -12,15 +12,15 @@ macOS ships a BSD-derived userland and leaves out several tools that are standar
 
 This guide uses **Spack**, a source-based package manager designed for scientific computing that runs on both macOS and Linux. It is configured so that:
 
-1. **Everything lives in user space.** No root privileges and no background daemons. The install is one directory you own.
-2. **Apple's tools stay in charge.** Spack's tools are added to the *end* of `PATH`, so anything in `/usr/bin` takes precedence in your normal shell. Spack only supplies commands macOS lacks.
+1. **Everything lives in user space.** Once the system prerequisites are in place, the Spack toolchain installs in a directory you own and does not require background daemons.
+2. **Apple's tools stay in charge.** Spack's tools are added to the *end* of `PATH`, so earlier entries such as `/usr/bin` and `/bin` take precedence when they contain the same command.
 3. **One manifest defines the toolchain.** The package list lives in a single `spack.yaml` file. It works on macOS and Linux, although compiled binaries do not transfer between machines.
-4. **Shell startup stays fast.** Your `~/.zshrc` only sets environment variables. It does not load Spack on every new terminal. You load Spack explicitly when you want to add or update packages.
+4. **Minimal shell startup.** Your `~/.zshrc` makes the installed tools available without loading Spack.
 
 ### What you need
 
 - A Mac with Xcode Command Line Tools. The full Xcode IDE is not required.
-- Patience on the first install, because everything is compiled from source.
+- Patience on the first install, especially for packages that need to build from source.
 - Comfort with a recent Spack. This guide tracks Spack's `develop` branch, and commands such as `spack repo update` and `--fresh-roots` may not exist in older releases.
 
 ### How this guide is organized
@@ -29,33 +29,39 @@ Section 2 covers prerequisites. Section 3 installs and loads Spack, and Section 
 
 ## 2. Prerequisites
 
+If Xcode Command Line Tools are not already installed, run:
+
 ```bash
 xcode-select --install
 ```
 
 ## 3. Install Spack
 
-Run these snippets manually in the same `zsh` terminal. Nothing here modifies `~/.zshrc` automatically.
+Run the initial setup snippets manually in the same `zsh` terminal. Stop if a command fails. Only Section 5.3 asks you to edit `~/.zshrc`.
 
 ### 3.1 Set your paths
 
-Change this if you want Spack in a different location. If you do, use the same value in step 5.4.
+Choose the checkout path once and use it throughout the guide. `SPACK_ROOT` is needed only in terminals where you manage Spack, not in `.zshrc`.
 
 ```zsh
-export SPACK_ROOT="$HOME/Documents/spack"          # where Spack is cloned
+export SPACK_ROOT="$HOME/Documents/spack"
 ```
 
-### 3.2 Clone Spack (develop) and load it
+### 3.2 Clone, isolate, and load Spack
+
+Run these commands in order and stop if any fails. Isolation must be the first Spack command: it keeps Spack-managed configuration, data, state, and caches within the checkout rather than using their usual home-directory locations.
 
 ```zsh
-git clone -c feature.manyFiles=true --depth=2 --branch develop \
-    https://github.com/spack/spack.git "$SPACK_ROOT"
+git clone --depth=2 --branch develop https://github.com/spack/spack.git "$SPACK_ROOT"
+"$SPACK_ROOT/bin/spack" isolate --self
 source "$SPACK_ROOT/share/spack/setup-env.sh"
 ```
 
-The clone is shallow (`--depth=2`): it fetches only the latest commits, which is faster and smaller. This suits tracking the newest `develop`, and `git pull` still works for updates. The trade-off is that you cannot browse Spack's history or check out older commits. Your rollback path is the saved `spack.lock` (Section 7), not git.
+Isolation persists for this checkout; you do not need to rerun it in each terminal. Git and Spack still create internal metadata such as `.git` and `.spack-env` inside the checkout. Isolation is not a sandbox for third-party builds.
 
-Spack commands only work in a shell where `setup-env.sh` has been sourced. The last line does this for the current terminal. In any new terminal, run that `source` line again before using `spack` (Section 7 covers this for updates).
+The clone is shallow (`--depth=2`): it fetches only the latest commits, which is faster and smaller. This suits tracking the newest `develop`, and `git pull` still works for updates. Older history is not available locally unless you fetch it.
+
+Source `setup-env.sh` to use the Spack shell integration shown in this guide. The last line does this for the current terminal. In any new terminal, set the paths from 3.1, then run that `source` line again before using `spack` (Section 7 covers this for updates).
 
 ## 4. Reuse What Your System Already Has
 
@@ -65,121 +71,122 @@ Spack is now cloned and loaded, so you can tell it what already exists on your M
 
 ```bash
 spack compiler find
-spack compiler list      # confirm Apple Clang appears
+spack compiler list      # optional: confirm Apple Clang appears
 ```
 
 ### 4.2 Detect system tools
 
-Registered *externals* (for example Apple's `perl`) are used as dependencies instead of being compiled again.
+An *external* is a tool already installed outside Spack. Spack can reuse detected externals when they meet the requested specs.
 
 ```bash
-spack external find          # by default this may only detect build-tool packages
-spack external find --all    # optional: detect everything Spack can recognize
+spack external find
 spack config get packages    # review what was registered
 ```
 
-Run both steps once, before the first `spack install`, and again after upgrading macOS or Xcode CLT.
+For broader reuse, substitute `spack external find --all` for `spack external find`. Detection searches your current PATH and can pick up non-Apple tools too. Review the external prefixes shown by `spack config get packages`; if you see an unexpected prefix, correct the registration before building. Run compiler and external detection before the first install, and review both again after upgrading macOS or Xcode CLT.
 
 ## 5. Build the Toolchain
 
-These steps create the environment, build it, and wire up your shell. Step 5.4 is the only one that touches `~/.zshrc`, and you do it by hand.
+These steps create the environment, build it, and wire up your shell. Section 5.3 makes the tools available in new interactive shells.
 
 ### 5.1 Create the environment and add packages
 
-An environment groups your packages and gives you one directory (the *view*) that contains all of their binaries. That directory is what you put on `PATH`. Edit the package list below first, then run it. The environment is named `macspack` and lives inside Spack's own directory tree, at `$SPACK_ROOT/var/spack/environments/macspack`. Spack records the list in `spack.yaml` there for you, so you never write that file by hand.
+An environment groups your packages and gives you a *view*, a directory tree linking to installed files. Its `bin` directory is what you put on `PATH`. Edit the package list below first, then run it. The environment is created at an explicit directory, `$SPACK_ROOT/macspack`. Spack records the list in `spack.yaml` there for you, so you do not need to write it by hand.
 
 ```zsh
-spack env create macspack
-spack env activate macspack
+spack env create --dir "$SPACK_ROOT/macspack"
+spack env activate -V "$SPACK_ROOT/macspack"
 spack add wget git-lfs cmake ninja pkgconf autoconf automake libtool \
           ripgrep fd tree tmux htop unrar
 ```
 
 ### 5.2 Build
 
-The environment stays active from 5.1. If a package fails to build, `spack install` stops so you can read the error and fix it. Packages that already finished stay installed, so rerunning the same command resumes where it left off.
+The environment stays active from 5.1. The activation flag `-V` keeps Spack from adding the view to the front of your shell’s search path; Section 5.3 appends it instead. Spack reports build failures and may continue building unrelated packages. Run the deactivation step only after the install succeeds. If the install fails, review the error, fix the cause, and rerun `spack install`. Packages already installed do not need to be rebuilt unless their specs change.
 
 ```zsh
 spack install
+```
+
+After the install succeeds, deactivate the environment:
+
+```zsh
 spack env deactivate
 ```
 
-### 5.3 Check what was installed
+### 5.3 Make the tools available and verify them
+
+Add this one line to `~/.zshrc`, after any other `PATH` setup. If you chose a different checkout path in Section 3.1, adjust the path here too.
 
 ```zsh
-ls "$SPACK_ROOT/var/spack/environments/macspack/.spack-env/view/bin"
+export PATH="$PATH:$HOME/Documents/spack/macspack/.spack-env/view/bin"
 ```
 
-### 5.4 Add the shell configuration (manual)
-
-Append this block to `~/.zshrc` with your editor (for example `open -e ~/.zshrc`), then run `source ~/.zshrc`. It adds the view to the end of `PATH`, so system tools win.
+Open a new terminal and run:
 
 ```zsh
-# --- Spack CLI tools view (appended to PATH so system tools always win) ---
-export SPACK_ROOT="$HOME/Documents/spack"
-export SPACK_CLI_VIEW="$SPACK_ROOT/var/spack/environments/macspack/.spack-env/view"
-typeset -U path
-export PATH="$PATH:$SPACK_CLI_VIEW/bin"
-export MANPATH="${MANPATH:+$MANPATH:}$SPACK_CLI_VIEW/share/man:"
-
-# Load the Spack CLI only when you want to add or update packages
-spack-load() {
-    command -v spack >/dev/null 2>&1 || source "$SPACK_ROOT/share/spack/setup-env.sh"
-    spack env activate macspack
-}
+command -v rg
+command -v ls
 ```
+
+If you installed `ripgrep` and no earlier entry supplies `rg`, its path should be in the Spack view. In a standard macOS shell, `ls` should still show `/bin/ls`. If you omitted `ripgrep`, check a different command you installed. The line appends the view without changing system directories or loading Spack at startup.
 
 ## 6. Adding or Removing Tools
 
-Add or remove the package in the environment, then rebuild.
+In a new terminal, set `SPACK_ROOT` as shown below. Replace `PACKAGE` with the package name. Run either the add or the remove command, then run `spack install`.
 
-```bash
+```zsh
+export SPACK_ROOT="$HOME/Documents/spack"
 source "$SPACK_ROOT/share/spack/setup-env.sh"
-spack env activate macspack
-spack add <package>                # or: spack remove <package>
-spack concretize -f
+spack env activate -V "$SPACK_ROOT/macspack"
+spack add PACKAGE                  # or: spack remove PACKAGE
 spack install
-spack gc --except-any-environment  # after removing packages
 ```
 
-You can also open the environment's `spack.yaml` with `spack config edit` while the environment is active.
+After the install succeeds, deactivate the environment:
 
-## 7. Updating Spack and Packages
-
-Spack has no single "upgrade" command. An update means refreshing Spack and its recipes, re-solving the environment, and rebuilding what changed.
-
-```bash
-source "$SPACK_ROOT/share/spack/setup-env.sh"
-spack env activate macspack
-cp "$SPACK_ENV/spack.lock" "$SPACK_ENV/spack.lock.$(date +%Y%m%d)"   # rollback point
-git -C "$SPACK_ROOT" pull          # update Spack (develop)
-spack repo update                  # refresh package recipes
-spack concretize --fresh-roots --force
-spack install
-spack gc --except-any-environment
+```zsh
 spack env deactivate
 ```
 
-The first two lines load Spack's settings and then activate the environment. Both are required, and the order matters. The `spack-load` helper in your `.zshrc` runs the same two steps.
+## 7. Updating Spack and Packages
 
-* `--fresh-roots` prefers the newest versions of the packages you listed and keeps existing dependencies where possible.
-* `--fresh` instead prefers the newest of everything, including dependencies. It can trigger many more rebuilds.
-* `--force` lets Spack overwrite the previously solved dependencies.
-* Preview with `spack spec -I <package>` and list what is installed with `spack find -l`.
-* Optionally clear caches with `spack clean -a`.
+Updating Spack itself, updating its package recipes, and upgrading your installed tools are separate operations. The sequence below does all three. Use a fresh terminal, run one command at a time, and stop if any command fails.
 
-To update one package, make sure it is listed in `spack.yaml`, then run the concretize and install steps above.
+### 7.1 Set the checkout path and update Spack
 
-### Rolling back
+Use the same path you chose in Section 3.1. No config, data, or cache exports are needed: the isolation set up in Section 3.2 is stored in this checkout. The `PATH` entry from `.zshrc` is for running installed tools, not for managing the checkout.
 
-`develop` can break between pulls. If an update fails, restore the saved lock and reinstall from it (with Spack loaded and the environment active, as above):
-
-```bash
-cp "$SPACK_ENV/spack.lock.<date>" "$SPACK_ENV/spack.lock"
-spack install
+```zsh
+export SPACK_ROOT="$HOME/Documents/spack"
+git -C "$SPACK_ROOT" pull --ff-only
+source "$SPACK_ROOT/share/spack/setup-env.sh"
+spack repo update
 ```
+
+The pull updates the Spack code; `--ff-only` stops rather than creating a merge if the checkout has diverged. Source Spack after the pull so the shell loads the updated integration. `spack repo update` refreshes the package recipes. If you only wanted to update Spack and its recipes, stop here.
+
+### 7.2 Upgrade the installed tools
+
+```zsh
+spack env activate -V "$SPACK_ROOT/macspack"
+spack concretize --fresh-roots --force
+spack install
+spack find -l
+spack env deactivate
+```
+
+The concretization step re-selects versions for the packages listed in the environment while allowing dependency reuse. It does not guarantee that each package gets its newest version. It is necessary here because updating recipes does not by itself change the versions already selected for the environment. `spack install` reports build failures and may continue building unrelated packages; if it fails, stop and inspect the error before the verification and deactivation commands. `spack find -l` lists the installed specs for the active environment.
 
 ## 8. Backups
 
-* **What defines your toolchain:** `spack.yaml` and `spack.lock*` in `$SPACK_ROOT/var/spack/environments/macspack/`. This is the portable part, and it sits inside the Spack directory.
-* **Restoring elsewhere:** Installed binaries contain absolute paths and are macOS-specific, so they do not transfer between machines. On a new machine, follow Sections 3 and 4, then run `spack env create macspack <path-to-saved-spack.yaml>` instead of creating an empty environment in 5.1, and continue at 5.2.
+Save `spack.yaml` from `$SPACK_ROOT/macspack/`. It records the packages you requested. You can also save `spack.lock` as a record of the versions and dependencies Spack selected on this machine. Do not copy the installed binaries to a new machine.
+
+On the new Mac, follow Sections 2–4 as needed. Then create the environment from your saved manifest, replacing `/path/to/spack.yaml` with its actual path:
+
+```zsh
+spack env create --dir "$SPACK_ROOT/macspack" /path/to/spack.yaml
+spack env activate -V "$SPACK_ROOT/macspack"
+```
+
+Continue at Section 5.2 to build, then follow Section 5.3 to check the installation and make the tools available in new terminals. Skip `spack add`: the saved manifest already lists your packages. Spack selects versions and dependencies for the new Mac, so they may differ from the original installation.
