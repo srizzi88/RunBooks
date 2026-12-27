@@ -190,3 +190,23 @@ spack env activate -V "$SPACK_ROOT/macspack"
 ```
 
 Continue at Section 5.2 to build, then follow Section 5.3 to check the installation and make the tools available in new terminals. Skip `spack add`: the saved manifest already lists your packages. Spack selects versions and dependencies for the new Mac, so they may differ from the original installation.
+
+## 9. Troubleshooting
+
+Known issues encountered on macOS (Apple M5, `apple-clang@21.0.0`, `openssl@4.1.1`) and their fixes:
+
+| # | Issue | Cause | Fix |
+| - | - | - | - |
+| 1 | `compiler-wrapper` failed with `Error: Unknown option '-s' in patch` | MDM-installed Alectrona Patch symlink at `/usr/local/bin/patch` shadowed Apple's `/usr/bin/patch`. | Leave the symlink untouched and run `PATH="/usr/bin:$PATH" spack install`. |
+| 2 | All C/C++ packages failed with `unsupported argument 'apple-m5' to option '-mcpu='` | Spack detected the M5 CPU as `m5`, but `apple-clang@21.0.0` does not recognize `-mcpu=apple-m5` yet. | Run `spack config add "packages:all:target:[aarch64]"`, then `spack concretize --force`. |
+| 3 | `wget@1.25.0` failed with undeclared function `'SSLv3_client_method'` | `wget@1.25.0` is incompatible with `openssl@4.1.1`, which removed `SSLv3_client_method`. | Pin OpenSSL 3 just for `wget`: `spack remove wget`, `spack add 'wget ^openssl@3'`, `spack concretize --force`, and `PATH="/usr/bin:$PATH" spack install wget`. |
+| 4 | Pinning `wget ^openssl@3` rebuilt `libevent` and `tmux` against `openssl@3.5.10` | Default `concretizer: unify: true` forces one shared `openssl` version across the environment. | Run `spack config add "concretizer:unify:when_possible"`, pin `tmux ^openssl@4`, run `spack concretize --force && PATH="/usr/bin:$PATH" spack install`, then `spack gc -y`. |
+| 5 | View creation failed because `openssl@4.1.1` and `openssl@3.5.10` project to the same prefix | A default view (`view: true`) cannot symlink two versions of `openssl` into the same directory. | Replace `view: true` in `spack.yaml` with `view: { default: { root: .spack-env/view, exclude: [openssl] } }` and run `spack env view regenerate`. Binaries still find their linked OpenSSL via RPATH. |
+
+To verify which `openssl` version each package uses after applying fixes 3–5:
+
+```zsh
+spack find -ld ^openssl
+```
+
+Confirm `wget@1.25.0` resolves to `openssl@3.5.10` while `tmux@3.8` and `libevent@2.1.13` resolve to `openssl@4.1.1`.
