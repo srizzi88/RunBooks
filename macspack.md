@@ -1,6 +1,6 @@
 # Low-Footprint GNU & CLI Developer Toolchain on macOS via Spack
 
-This guide shows how to add a set of modern command-line tools to a Mac, without touching the tools Apple provides, using the Spack package manager. The install tree and named environment live under the Spack checkout. The environment’s view links to installed packages; it is not a standalone copy.
+This guide shows how to add a set of modern command-line tools to a Mac, without touching the tools Apple provides, using the Spack package manager. The install tree and environment live under the Spack checkout. The environment’s view links to installed packages; it is not a standalone copy.
 
 ## 1. Introduction & Motivation
 
