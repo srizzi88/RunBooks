@@ -1,6 +1,6 @@
 # NVIDIA DGX Spark: Open WebUI + Ollama Setup Guide 
 
-This guide covers launching the bundled **Open WebUI + Ollama** Docker container on NVIDIA DGX Spark with both the web UI (`8080`) and Ollama API (`11434`) exposed, running **Meta Muse Glimmer 1.5** (`muse-glimmer-1.5`), connecting **Claude Code** and **OpenCode**, and managing persistent sessions.
+This guide covers launching the bundled **Open WebUI + Ollama** Docker container on NVIDIA DGX Spark with both the web UI (`8080`) and Ollama API (`11434`) bound to loopback, running **Qwen 4** or **Meta Muse Glimmer 1.5**, connecting **Claude Code** and **OpenCode**, and managing persistent sessions.
 
 ---
 
@@ -15,9 +15,30 @@ newgrp docker
 
 ---
 
-## 2. Initial Launch (Persistent Volumes, API Port & 64K Context)
+## 2. Build the image with Ollama 0.40.26
 
-Run this command once to pull the container image, create persistent Docker volumes, expose both Open WebUI and Ollama locally, and set a 64K default context window for coding agents:
+Save this as `Dockerfile`:
+
+```dockerfile
+FROM ghcr.io/open-webui/open-webui:ollama
+RUN curl -fsSLo /tmp/ollama-install.sh https://ollama.com/install.sh \
+    && OLLAMA_VERSION=0.40.26 sh /tmp/ollama-install.sh \
+    && rm /tmp/ollama-install.sh
+```
+
+From the directory containing the Dockerfile:
+
+```bash
+docker build -t open-webui-local:ollama-0.40.26 .
+```
+
+This installs a prebuilt Ollama release inside the bundled image. The Ollama version is pinned; the base image and installer script are not. For a future update, replace `0.40.26` with the release you want and build under a new tag. To request the installer’s unpinned default instead, remove `OLLAMA_VERSION=0.40.26` and build with `--no-cache` under a separate tag. Neither build replaces an existing container. No update is needed for the Qwen setup documented here.
+
+---
+
+## 3. Initial Launch (Persistent Volumes, API Port & 64K Context)
+
+For a fresh setup, run this once after building the image. If `open-webui` already exists, use the session commands below instead.
 
 ```bash
 docker run -d \
@@ -29,34 +50,44 @@ docker run -d \
   -v open-webui:/app/backend/data \
   -v open-webui-ollama:/root/.ollama \
   --name open-webui \
-  ghcr.io/open-webui/open-webui:ollama
+  open-webui-local:ollama-0.40.26
 ```
 
 ### Configuration Notes
 * **Localhost Binding (`127.0.0.1:...`):** Keeps both Open WebUI (`8080`) and Ollama's API (`11434`) bound to localhost rather than exposed to your broader network. `OLLAMA_HOST` lets Ollama listen on the container’s interfaces; Docker still publishes the API only on the Spark’s loopback interface.
 * **64K Context (`OLLAMA_CONTEXT_LENGTH=65536`):** Coding agents send large system prompts and tool schemas; raising Ollama's default context length helps avoid premature truncation.
 * **Manual Session Control:** `--restart always` is omitted so you can cleanly stop and start sessions on demand.
-* **Persistent Storage:** All chats, accounts, and model weights live in named Docker volumes (`open-webui` and `open-webui-ollama`) respectively for WebUI data and Ollama data. With Docker’s default data directory, look for large Ollama model files in `/var/lib/docker/volumes/open-webui-ollama/_data/models/blobs/`.
+* **Persistent Storage:** All chats, accounts, and model weights live in named Docker volumes (`open-webui` and `open-webui-ollama`) respectively for WebUI data and Ollama data.
 
 ---
 
-## 3. Pull & Run `muse-glimmer-1.5`
+## 4. Pull a model and verify GPU placement
 
-1. Open `http://localhost:8080` in your browser and create your initial local administrator account.
-2. Click the **Select a model** dropdown at the top left, type `muse-glimmer-1.5`, and click **Pull "muse-glimmer-1.5" from Ollama.com**.
-3. Once the ~19 GB download finishes, select `muse-glimmer-1.5` from the dropdown to start chatting in the browser.
-
-Optional CLI pull inside the running container:
+Open `http://localhost:8080` from the machine running the container and create the initial administrator account if needed. Pull Qwen if it is not already installed:
 
 ```bash
-docker exec -it open-webui ollama pull muse-glimmer-1.5
+docker exec open-webui ollama pull qwen4:35b-a3b
+```
+
+Select `qwen4:35b-a3b` in Open WebUI and send a message. While the model is still loaded, check:
+
+```bash
+docker exec open-webui ollama ps
+```
+
+On the tested setup, Qwen reported `100% GPU`, context `65536`, and runner `llamacpp`. It felt snappier than Muse in interactive use; no controlled quality comparison was performed.
+
+Muse remains an option. To install it if needed:
+
+```bash
+docker exec open-webui ollama pull muse-glimmer-1.5:latest
 ```
 
 ---
 
-## 4. Connect Coding Agents (Claude Code & OpenCode)
+## 5. Connect Coding Agents (Claude Code & OpenCode)
 
-With the container running and port `11434` exposed, you can point local coding agents on your DGX Spark directly to Ollama:
+These examples point coding agents running on the same machine to the loopback Ollama API. The Qwen GPU check above was in Open WebUI, not a coding-agent compatibility test.
 
 ### Claude Code
 Ollama natively speaks Anthropic's Messages API. Set these environment variables before launching `claude`:
@@ -65,7 +96,7 @@ Ollama natively speaks Anthropic's Messages API. Set these environment variables
 export ANTHROPIC_BASE_URL="http://localhost:11434"
 export ANTHROPIC_AUTH_TOKEN="ollama"
 export ANTHROPIC_API_KEY=""
-claude --model muse-glimmer-1.5
+claude --model qwen4:35b-a3b
 ```
 
 ### OpenCode
@@ -82,14 +113,14 @@ Add Ollama as a provider in `~/.config/opencode/opencode.json`:
         "baseURL": "http://localhost:11434/v1"
       },
       "models": {
-        "muse-glimmer-1.5": { "name": "muse-glimmer-1.5" }
+        "qwen4:35b-a3b": { "name": "Qwen 4 35B-A3B" }
       }
     }
   }
 }
 ```
 
-Then run OpenCode and select `muse-glimmer-1.5` under the `ollama` provider.
+Then run OpenCode and select `qwen4:35b-a3b` under the `ollama` provider.
 
 ### Verify the context length
 
@@ -97,7 +128,7 @@ After sending a prompt from the coding agent, run `docker exec open-webui ollama
 
 ---
 
-## 5. Day-to-Day Session Management (Preserving History)
+## 6. Day-to-Day Session Management (Preserving History)
 
 Stopping and starting the container preserves your chat history, user accounts, and downloaded model weights because they reside in Docker volumes.
 
@@ -125,7 +156,7 @@ docker logs -f open-webui
 
 ---
 
-## 6. Storage Inspection & Cleanup
+## 7. Storage Inspection & Cleanup
 
 ### Check Volume Disk Usage
 ```bash
@@ -137,12 +168,11 @@ docker system df -v
 docker exec -it open-webui ollama rm muse-glimmer-1.5
 ```
 
-### Complete Removal (Wipes Container, Models, and Chat History)
-Only run these commands if you want to permanently delete everything. Back up anything you want to keep before deleting the volumes. Removing `open-webui` deletes stored chats and accounts; removing `open-webui-ollama` deletes downloaded models:
+### Check before removing Docker images
 
 ```bash
-docker stop open-webui
-docker rm open-webui
-docker volume rm open-webui-ollama open-webui
+docker ps -a --format 'table {{.Names}}\t{{.Image}}\t{{.Status}}'
+docker image ls
 ```
 
+Keep the image used by `open-webui` and any stopped container you want for rollback. Docker images and Ollama model downloads are separate; use `docker exec open-webui ollama list` to see the installed models.
