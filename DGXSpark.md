@@ -23,6 +23,7 @@ Run this command once to pull the container image, create persistent Docker volu
 docker run -d \
   -p 127.0.0.1:8080:8080 \
   -p 127.0.0.1:11434:11434 \
+  -e OLLAMA_HOST=0.0.0.0:11434 \
   -e OLLAMA_CONTEXT_LENGTH=65536 \
   --gpus=all \
   -v open-webui:/app/backend/data \
@@ -32,12 +33,10 @@ docker run -d \
 ```
 
 ### Configuration Notes
-* **Localhost Binding (`127.0.0.1:...`):** Keeps both Open WebUI (`8080`) and Ollama's API (`11434`) bound to localhost rather than exposed to your broader network.
+* **Localhost Binding (`127.0.0.1:...`):** Keeps both Open WebUI (`8080`) and Ollama's API (`11434`) bound to localhost rather than exposed to your broader network. `OLLAMA_HOST` lets Ollama listen on the container’s interfaces; Docker still publishes the API only on the Spark’s loopback interface.
 * **64K Context (`OLLAMA_CONTEXT_LENGTH=65536`):** Coding agents send large system prompts and tool schemas; raising Ollama's default context length helps avoid premature truncation.
 * **Manual Session Control:** `--restart always` is omitted so you can cleanly stop and start sessions on demand.
-* **Persistent Storage:** All chats, accounts, and model weights live in named Docker volumes (`open-webui` and `open-webui-ollama`) under `/var/lib/docker/volumes/` on your internal NVMe SSD.
-
-*(If you already created an earlier container without port `11434` or `OLLAMA_CONTEXT_LENGTH=65536`, stop and remove the old container with `docker stop open-webui && docker rm open-webui` and run the command above—your volumes and models stay intact.)*
+* **Persistent Storage:** All chats, accounts, and model weights live in named Docker volumes (`open-webui` and `open-webui-ollama`) respectively for WebUI data and Ollama data. With Docker’s default data directory, look for large Ollama model files in `/var/lib/docker/volumes/open-webui-ollama/_data/models/blobs/`.
 
 ---
 
@@ -92,13 +91,17 @@ Add Ollama as a provider in `~/.config/opencode/opencode.json`:
 
 Then run OpenCode and select `muse-glimmer-1.5` under the `ollama` provider.
 
+### Verify the context length
+
+After sending a prompt from the coding agent, run `docker exec open-webui ollama ps` on the Spark while the model is loaded. Find the model’s row and check the `CONTEXT` column for `65536`. If it differs, record what you see—the server default alone doesn’t confirm what the loaded model is using.
+
 ---
 
 ## 5. Day-to-Day Session Management (Preserving History)
 
 Stopping and starting the container preserves your chat history, user accounts, and downloaded model weights because they reside in Docker volumes.
 
-### Terminate / Stop a Session
+### Stop Open WebUI and Ollama
 Frees GPU and unified memory while keeping all data intact:
 
 ```bash
@@ -111,6 +114,8 @@ Starts the existing container with your previous chats, models, port mappings, a
 ```bash
 docker start open-webui
 ```
+
+`docker start` resumes the existing container; it does not update the image.
 
 ### Check Status & Logs
 ```bash
@@ -133,7 +138,7 @@ docker exec -it open-webui ollama rm muse-glimmer-1.5
 ```
 
 ### Complete Removal (Wipes Container, Models, and Chat History)
-Only run these commands if you want to permanently delete everything:
+Only run these commands if you want to permanently delete everything. Back up anything you want to keep before deleting the volumes. Removing `open-webui` deletes stored chats and accounts; removing `open-webui-ollama` deletes downloaded models:
 
 ```bash
 docker stop open-webui
