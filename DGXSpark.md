@@ -15,24 +15,24 @@ newgrp docker
 
 ---
 
-## 2. Build the image with Ollama 0.40.26
+## 2. Build the image with the latest Ollama
 
 Save this as `Dockerfile`:
 
 ```dockerfile
 FROM ghcr.io/open-webui/open-webui:ollama
 RUN curl -fsSLo /tmp/ollama-install.sh https://ollama.com/install.sh \
-    && OLLAMA_VERSION=0.40.26 sh /tmp/ollama-install.sh \
+    && sh /tmp/ollama-install.sh \
     && rm /tmp/ollama-install.sh
 ```
 
 From the directory containing the Dockerfile:
 
 ```bash
-docker build -t open-webui-local:ollama-0.40.26 .
+docker build --pull --no-cache -t open-webui-local:ollama .
 ```
 
-This installs a prebuilt Ollama release inside the bundled image. The Ollama version is pinned; the base image and installer script are not. For a future update, replace `0.40.26` with the release you want and build under a new tag. To request the installer’s unpinned default instead, remove `OLLAMA_VERSION=0.40.26` and build with `--no-cache` under a separate tag. Neither build replaces an existing container. No update is needed for the Qwen setup documented here.
+This installs the latest Ollama release offered by the installer at build time. `--pull` checks for a newer base image, and `--no-cache` reruns the installer. Rebuilding the image does not replace an existing container.
 
 ---
 
@@ -50,7 +50,7 @@ docker run -d \
   -v open-webui:/app/backend/data \
   -v open-webui-ollama:/root/.ollama \
   --name open-webui \
-  open-webui-local:ollama-0.40.26
+  open-webui-local:ollama
 ```
 
 ### Configuration Notes
@@ -61,27 +61,50 @@ docker run -d \
 
 ---
 
-## 4. Pull a model and verify GPU placement
+## 4. Pull the models and verify GPU placement
 
-Open `http://localhost:8080` from the machine running the container and create the initial administrator account if needed. Pull Qwen if it is not already installed:
+### Test Qwen from the command line
+
+On the DGX Spark, pull Qwen if it is not already installed, then run a test prompt inside the container:
 
 ```bash
 docker exec open-webui ollama pull qwen4:35b-a3b
+docker exec open-webui ollama run qwen4:35b-a3b "Reply with one sentence confirming that the model is running."
 ```
 
-Select `qwen4:35b-a3b` in Open WebUI and send a message. While the model is still loaded, check:
+### Open WebUI from a remote browser
+
+Because the container publishes port `8080` only on the Spark’s loopback interface, start an SSH tunnel from the computer where you’ll use your browser. Replace `YOUR_USER` and `SPARK_HOST` with your SSH username and the Spark’s hostname or IP address:
+
+```bash
+ssh -N -L 8080:127.0.0.1:8080 YOUR_USER@SPARK_HOST
+```
+
+Leave the tunnel running and open `http://localhost:8080` in your browser. If you’re creating the initial administrator account, use a password of at least 12 characters.
+
+Select `qwen4:35b-a3b` in Open WebUI and send a message. While the model is still loaded, check on the Spark:
 
 ```bash
 docker exec open-webui ollama ps
 ```
 
-On the tested setup, Qwen reported `100% GPU`, context `65536`, and runner `llamacpp`. It felt snappier than Muse in interactive use; no controlled quality comparison was performed.
+On the tested setup, Qwen reported `100% GPU`, context `65536`, and runner `llamacpp`.
 
-Muse remains an option. To install it if needed:
+### Pull and run Meta Muse Glimmer 1.5
 
 ```bash
 docker exec open-webui ollama pull muse-glimmer-1.5:latest
 ```
+
+Muse defaults to `xhigh` thinking, so it can take a long time to respond. To start an interactive session with less thinking, use one of these commands:
+
+```bash
+docker exec -it open-webui ollama run muse-glimmer-1.5:latest --think=medium
+# Or use low thinking for a quicker reply:
+docker exec -it open-webui ollama run muse-glimmer-1.5:latest --think=low
+```
+
+Qwen felt more responsive than Muse in interactive use on the tested setup. This was a subjective observation, not a controlled speed or quality comparison.
 
 ---
 
