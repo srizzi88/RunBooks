@@ -38,7 +38,7 @@ This installs the latest Ollama release offered by the installer at build time. 
 
 ## 3. Initial Launch (Persistent Volumes, API Port & 64K Context)
 
-For a fresh setup, run this once after building the image. If `open-webui` already exists, use the session commands below instead.
+For a fresh setup, run this once after building the image.
 
 ```bash
 docker run -d \
@@ -77,7 +77,7 @@ docker exec open-webui ollama run qwen4:35b-a3b "Reply with one sentence confirm
 Because the container publishes port `8080` only on the Spark’s loopback interface, start an SSH tunnel from the computer where you’ll use your browser. Replace `YOUR_USER` and `SPARK_HOST` with your SSH username and the Spark’s hostname or IP address:
 
 ```bash
-ssh -N -L 8080:127.0.0.1:8080 YOUR_USER@SPARK_HOST
+ssh -L 8080:127.0.0.1:8080 -J your_jumphost your_username@your_hostname
 ```
 
 Leave the tunnel running and open `http://localhost:8080` in your browser. If you’re creating the initial administrator account, use a password of at least 12 characters.
